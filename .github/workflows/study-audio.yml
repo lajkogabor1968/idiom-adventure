@@ -1,0 +1,58 @@
+name: Build Idiom Adventure British study audio
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - tools/generate-study-audio.py
+      - .github/workflows/study-audio.yml
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: idiom-study-audio
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate the authored study sentences
+        run: python tools/generate-study-audio.py --check-source
+      - name: Install audio tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng ffmpeg
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'kokoro==0.9.4' soundfile numpy
+      - name: Generate and verify British MP3s
+        run: |
+          python tools/generate-study-audio.py
+          python tools/generate-study-audio.py --verify-only
+      - name: Save study recordings and manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add audio/examples
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Publish recorded British Emma idiom study audio"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git rebase origin/main
+            if git push origin HEAD:main; then exit 0; fi
+          done
+          exit 1
+      - name: Request Pages rebuild
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
